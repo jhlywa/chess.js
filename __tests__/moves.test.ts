@@ -57,6 +57,43 @@ test('moves - single square - trapped king', () => {
   expect(chess.moves({ square: 'a3' })).toEqual(moves)
 })
 
+test('moves - single square - disambiguation', () => {
+  // the knights on b1 and f1 can both reach d2
+  const chess = new Chess('4k3/8/8/8/8/8/8/1N2KN2 w - - 0 1')
+  expect(chess.moves({ square: 'f1' })).to.have.members(
+    split('Nfd2 Ne3 Ng3 Nh2'),
+  )
+  expect(chess.moves({ square: 'b1' })).to.have.members(split('Na3 Nc3 Nbd2'))
+})
+
+test('moves - single square - disambiguation by rank and by square', () => {
+  // the rooks on a1 and a8 share a file, so the rank is used
+  const rooks = new Chess('R6R/8/8/8/8/8/8/R3K2k w - - 0 1')
+  expect(rooks.moves({ square: 'a1' })).to.include.members(['R1a2+', 'R1a7+'])
+  // four queens around d4: neither the file nor the rank alone is enough
+  const queens = new Chess('k7/8/8/2Q1Q3/8/2Q1Q3/8/K7 w - - 0 1')
+  expect(queens.moves({ square: 'c3' })).to.include.members([
+    'Qc3d4',
+    'Q3c4',
+    'Qcd3',
+  ])
+})
+
+test('moves - single square - no disambiguation for a pinned piece', () => {
+  // the PGN standard's example: the knight on c3 is pinned, so it is Ne2
+  const chess = new Chess('4k3/8/8/8/1b6/2N5/8/4K1N1 w - - 0 1')
+  expect(chess.moves({ square: 'g1' })).to.include('Ne2')
+  expect(chess.moves({ square: 'g1' })).not.to.include('Nge2')
+})
+
+test('moves - single square - san can be played', () => {
+  const fen = '4k3/8/8/8/8/8/8/1N2KN2 w - - 0 1'
+  for (const san of new Chess(fen).moves({ square: 'f1' })) {
+    const chess = new Chess(fen)
+    expect(() => chess.move(san)).not.toThrow()
+  }
+})
+
 test('moves - single square - verbose', () => {
   const chess = new Chess('8/7K/8/8/1R6/k7/1R1p4/8 b - - 0 1')
   const moves = [

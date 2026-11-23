@@ -1521,7 +1521,17 @@ export class Chess {
     if (verbose) {
       return moves.map((move) => this._createMove(move))
     } else {
-      return moves.map((move) => this._moveToSan(move, moves))
+      /*
+       * with a square filter, SAN still has to be disambiguated against other
+       * pieces of the same type that can reach the same target square (pawns
+       * and kings never need a disambiguator)
+       */
+      const pieceType = moves[0]?.piece
+      const sanMoves =
+        square && pieceType && pieceType !== PAWN && pieceType !== KING
+          ? this._moves({ piece: pieceType })
+          : moves
+      return moves.map((move) => this._moveToSan(move, sanMoves))
     }
   }
 
