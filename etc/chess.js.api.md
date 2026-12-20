@@ -63,6 +63,7 @@ export class Chess {
     getHeaders(): Record<string, string>;
     getNags(fen?: string): NAG[];
     getSuffixAnnotation(fen?: string): Suffix | undefined;
+    halfMoves(): number;
     // (undocumented)
     hash(): string;
     // @deprecated (undocumented)
@@ -116,6 +117,7 @@ export class Chess {
         strict?: boolean;
         newlineChar?: string;
     }): void;
+    makeSearchMove(move: SearchMove): void;
     // (undocumented)
     move(move: string | {
         from: string;
@@ -222,6 +224,10 @@ export class Chess {
     removeSuffixAnnotation(fen?: string): Suffix | undefined;
     // (undocumented)
     reset(): void;
+    searchMoves({ square, piece, }?: {
+        square?: Square;
+        piece?: PieceSymbol;
+    }): SearchMove[];
     // (undocumented)
     setCastlingRights(color: Color, rights: Partial<Record<typeof KING | typeof QUEEN, boolean>>): boolean;
     // (undocumented)
@@ -238,6 +244,7 @@ export class Chess {
     turn(): Color;
     // (undocumented)
     undo(): Move | null;
+    undoSearchMove(): SearchMove | null;
 }
 
 // @public (undocumented)
@@ -341,6 +348,34 @@ export const QUEEN = "q";
 
 // @public (undocumented)
 export const ROOK = "r";
+
+// @public
+export interface SearchMove {
+    // (undocumented)
+    readonly captured?: PieceSymbol;
+    // (undocumented)
+    readonly color: Color;
+    // (undocumented)
+    readonly from: Square;
+    // (undocumented)
+    isBigPawn(): boolean;
+    // (undocumented)
+    isCapture(): boolean;
+    // (undocumented)
+    isEnPassant(): boolean;
+    // (undocumented)
+    isKingsideCastle(): boolean;
+    // (undocumented)
+    isPromotion(): boolean;
+    // (undocumented)
+    isQueensideCastle(): boolean;
+    // (undocumented)
+    readonly piece: PieceSymbol;
+    // (undocumented)
+    readonly promotion?: PieceSymbol;
+    // (undocumented)
+    readonly to: Square;
+}
 
 // @public (undocumented)
 export const SEVEN_TAG_ROSTER: Record<string, string>;
