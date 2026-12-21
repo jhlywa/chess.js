@@ -930,6 +930,56 @@ chess.getHeaders()
 
 Reset the board to the initial starting position.
 
+### .searchMoves([options])
+
+Returns lightweight legal moves for game-tree search. Like `.moves()`, it can
+filter by `square` or `piece`. Each move has `from`, `to`, `color`, and `piece`,
+with `captured` and `promotion` when applicable. Search moves omit SAN, LAN, and
+before and after FEN. Use `.moves({ verbose: true })` when you need those
+fields.
+
+Use a search move with the same board and position that produced it. Applying
+and undoing a search move restores that position, so you can use the other moves
+from the original list.
+
+```ts
+function countPositions(chess: Chess, depth: number): number {
+  if (depth === 0) return 1
+
+  let positions = 0
+  for (const move of chess.searchMoves()) {
+    chess.makeSearchMove(move)
+    try {
+      positions += countPositions(chess, depth - 1)
+    } finally {
+      chess.undoSearchMove()
+    }
+  }
+  return positions
+}
+
+countPositions(new Chess(), 3)
+// -> 8902
+```
+
+### .makeSearchMove(move)
+
+Applies a move returned by `.searchMoves()` and updates the board, history, and
+repetition counts. It throws if the move belongs to a different board or an
+inactive position. This method returns no move description.
+
+### .undoSearchMove()
+
+Restores the position before the last search move and returns that move. Returns
+`null` if there is no active search move to undo. Use these two methods as a
+pair when traversing positions. Board edits and ordinary `.move()` or `.undo()`
+calls invalidate outstanding search moves.
+
+### .halfMoves()
+
+Returns the number of half-moves since the last pawn move or capture, as stored
+in the fifth field of the FEN.
+
 ### .setCastlingRights(color, rights)
 
 Sets the castling rights for the given color. Returns true if the change was

@@ -287,6 +287,92 @@ const BITS: Record<string, number> = {
   NULL_MOVE: 128,
 }
 
+/**
+ * Lightweight legal move token for opt-in search traversal.
+ *
+ * Unlike {@link Move}, a `SearchMove` omits formatted `san`, `lan`, `before`,
+ * `after`, and deprecated `flags` strings so callers can traverse game trees
+ * without paying formatting overhead on every move.
+ *
+ * Tokens are bound to the {@link Chess} instance and exact position state that
+ * produced them. Pass them back to {@link Chess.makeSearchMove} only while that
+ * same state is active.
+ */
+export interface SearchMove {
+  readonly color: Color
+  readonly from: Square
+  readonly to: Square
+  readonly piece: PieceSymbol
+  readonly captured?: PieceSymbol
+  readonly promotion?: PieceSymbol
+  isCapture(): boolean
+  isPromotion(): boolean
+  isEnPassant(): boolean
+  isKingsideCastle(): boolean
+  isQueensideCastle(): boolean
+  isBigPawn(): boolean
+}
+
+type SearchMoveRecord = {
+  owner: Chess
+  token: number
+  internal: InternalMove
+}
+
+const SEARCH_MOVE_RECORDS = new WeakMap<SearchMove, SearchMoveRecord>()
+
+class SearchMoveToken implements SearchMove {
+  readonly color: Color
+  readonly from: Square
+  readonly to: Square
+  readonly piece: PieceSymbol
+  readonly captured?: PieceSymbol
+  readonly promotion?: PieceSymbol
+  private readonly _flags: number
+
+  constructor(owner: Chess, token: number, internal: InternalMove) {
+    this.color = internal.color
+    this.from = algebraic(internal.from)
+    this.to = algebraic(internal.to)
+    this.piece = internal.piece
+    this._flags = internal.flags
+
+    if (internal.captured !== undefined) {
+      this.captured = internal.captured
+    }
+
+    if (internal.promotion !== undefined) {
+      this.promotion = internal.promotion
+    }
+
+    SEARCH_MOVE_RECORDS.set(this, { owner, token, internal })
+  }
+
+  isCapture(): boolean {
+    return (this._flags & BITS.CAPTURE) !== 0
+  }
+
+  isPromotion(): boolean {
+    return (this._flags & BITS.PROMOTION) !== 0
+  }
+
+  isEnPassant(): boolean {
+    return (this._flags & BITS.EP_CAPTURE) !== 0
+  }
+
+  isKingsideCastle(): boolean {
+    return (this._flags & BITS.KSIDE_CASTLE) !== 0
+  }
+
+  isQueensideCastle(): boolean {
+    return (this._flags & BITS.QSIDE_CASTLE) !== 0
+  }
+
+  isBigPawn(): boolean {
+    return (this._flags & BITS.BIG_PAWN) !== 0
+  }
+}
+
 /* eslint-disable @typescript-eslint/naming-convention */
 
 // these are required, according to spec
@@ -765,6 +851,20 @@ export class Chess {
   // tracks number of times a position has been seen for repetition checking
   private _positionCount = new Map<bigint, number>()
 
+  // tracks active search-move token validity across make/undo and mutations
+  private _searchToken = 0
+  private _nextSearchToken = 1
+  private _searchStack: {
+    historyLength: number
+    previousToken: number
+    move: SearchMove
+  }[] = []
+
+  private _invalidateSearch() {
+    this._searchToken = this._nextSearchToken++
+    this._searchStack.length = 0
+  }
+
   constructor(fen = DEFAULT_POSITION, { skipValidation = false } = {}) {
     this._comments = {}
     this._suffixes = {}
@@ -786,6 +886,7 @@ export class Chess {
     this._header = preserveHeaders ? this._header : { ...HEADER_TEMPLATE }
     this._hash = this._computeHash()
     this._positionCount = new Map<bigint, number>()
+    this._invalidateSearch()
 
     /*
      * Delete the SetUp and FEN headers (if preserved), the board is empty and
@@ -1091,6 +1192,7 @@ export class Chess {
       this._updateCastlingRights()
       this._updateEnPassantSquare()
       this._updateSetup(this.fen())
+      this._invalidateSearch()
       return true
     }
     return false
@@ -1157,6 +1259,7 @@ export class Chess {
     this._updateCastlingRights()
     this._updateEnPassantSquare()
     this._updateSetup(this.fen())
+    this._invalidateSearch()
 
     return piece
   }
@@ -1783,6 +1886,7 @@ export class Chess {
 
     this._makeMove(moveObj)
     this._incPositionCount()
+    this._invalidateSearch()
     return prettyMove
   }
 
@@ -1949,9 +2053,94 @@ export class Chess {
     if (move) {
       const prettyMove = this._createMove(move)
       this._decPositionCount(hash)
+      this._invalidateSearch()
       return prettyMove
     }
     return null
+  }
+
+  /**
+   * Generate legal moves as lightweight {@link SearchMove} tokens bound to the
+   * current position state, without computing SAN/LAN/FEN strings.
+   */
+  searchMoves({
+    square = undefined,
+    piece = undefined,
+  }: { square?: Square; piece?: PieceSymbol } = {}): SearchMove[] {
+    const internalMoves = this._moves({ legal: true, square, piece })
+    const token = this._searchToken
+    const moves = new Array<SearchMove>(internalMoves.length)
+
+    for (let i = 0, len = internalMoves.length; i < len; i++) {
+      moves[i] = new SearchMoveToken(this, token, internalMoves[i])
+    }
+
+    return moves
+  }
+
+  /**
+   * Apply a {@link SearchMove} previously returned by {@link Chess.searchMoves}
+   * on this instance for the exact current position state.
+   *
+   * Maintains the same hash, repetition count, and history lifecycle as
+   * {@link Chess.move}, without creating a formatted {@link Move} object.
+   */
+  makeSearchMove(move: SearchMove): void {
+    const record = SEARCH_MOVE_RECORDS.get(move)
+    if (!record) {
+      throw new Error('Invalid search move')
+    }
+    if (record.owner !== this) {
+      throw new Error(
+        'Invalid search move: move belongs to a different Chess instance',
+      )
+    }
+    if (record.token !== this._searchToken) {
+      throw new Error(
+        'Stale search move: position has changed since move generation',
+      )
+    }
+
+    this._searchStack.push({
+      historyLength: this._history.length,
+      previousToken: this._searchToken,
+      move,
+    })
+    this._makeMove(record.internal)
+    this._incPositionCount()
+    this._searchToken = this._nextSearchToken++
+  }
+
+  /**
+   * Undo the most recent move applied via {@link Chess.makeSearchMove},
+   * restoring the board state, repetition count, and previous search token.
+   *
+   * Returns `null` without modifying state if there is no active search move
+   * at the top of the history stack.
+   */
+  undoSearchMove(): SearchMove | null {
+    const top = this._searchStack.length - 1
+    if (top < 0) {
+      return null
+    }
+
+    const frame = this._searchStack[top]
+    if (frame.historyLength !== this._history.length - 1) {
+      this._invalidateSearch()
+      return null
+    }
+
+    this._searchStack.pop()
+    const hash = this._hash
+    const undone = this._undoMove()
+    if (!undone) {
+      this._invalidateSearch()
+      return null
+    }
+
+    this._decPositionCount(hash)
+    this._searchToken = frame.previousToken
+    return frame.move
   }
 
   private _undoMove(): InternalMove | null {
@@ -2894,6 +3083,7 @@ export class Chess {
     }
 
     this._updateCastlingRights()
+    this._invalidateSearch()
     const result = this.getCastlingRights(color)
 
     return (
@@ -2911,5 +3101,12 @@ export class Chess {
 
   moveNumber(): number {
     return this._moveNumber
+  }
+
+  /**
+   * Return the half-move clock since the last pawn move or capture.
+   */
+  halfMoves(): number {
+    return this._halfMoves
   }
 }
